@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Туман над Токио — Бесконечная крепость</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:#05060a;font-family:sans-serif;user-select:none}
+  canvas{display:block}
+  #hud{position:fixed;inset:0;pointer-events:none;color:#dff2ff;font-size:13px}
+  .p{position:absolute;background:rgba(8,14,24,.65);border:1px solid rgba(120,190,255,.3);border-radius:8px;padding:8px 12px}
+  #tl{top:12px;left:12px;min-width:210px}
+  #tr{top:12px;right:12px;text-align:right}
+  #tm{top:12px;left:50%;transform:translateX(-50%);text-align:center}
+  #bl{bottom:12px;left:12px;font-size:11px;color:#8fb3cc;line-height:1.5}
+  b{color:#bfe6ff}
+  .bar{height:8px;background:rgba(255,255,255,.1);border-radius:4px;overflow:hidden;margin:4px 0}
+  .bar>i{display:block;height:100%;width:100%}
+  #hpB>i{background:#ff5a6e}#msB>i{background:#5ec8ff}#ulB>i{background:#b07dff;width:0}
+  #stars{font-size:20px;color:#ff5252;letter-spacing:3px}
+  #toast{position:absolute;bottom:80px;left:50%;transform:translateX(-50%);color:#bfe6ff;
+    text-shadow:0 0 10px #4af;opacity:0;transition:.3s}
+  #toast.on{opacity:1}
+  #death{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;
+    background:rgba(20,0,0,.85);color:#ffb0b0;opacity:0;transition:.4s;pointer-events:none}
+  #death.on{opacity:1}
+  #death h1{font-size:40px;letter-spacing:6px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div class="p" id="tl">
+    <b>🌫️ МУИТИРО — СТОЛП ТУМАНА</b>
+    <div style="font-size:11px;color:#9fc4e0">Здоровье</div>
+    <div class="bar" id="hpB"><i></i></div>
+    <div style="font-size:11px;color:#9fc4e0">Туман</div>
+    <div class="bar" id="msB"><i></i></div>
+    <div style="font-size:11px;color:#9fc4e0">Дыхание Тумана</div>
+    <div class="bar" id="ulB"><i></i></div>
+  </div>
+  <div class="p" id="tr"><div id="stars">☆☆☆☆☆</div><div style="font-size:11px;color:#9fc4e0">розыск</div></div>
+  <div class="p" id="tm"><b id="mt">Бесконечная крепость</b><div id="md" style="font-size:11px">Найди и одолей Первую Высшую Луну</div></div>
+  <div class="p" id="bl">
+    <b>WASD</b> движение · <b>Shift</b> спринт · <b>Space</b> уворот<br>
+    <b>ЛКМ</b> удар · <b>ПКМ</b> блок · <b>Q</b> туман · <b>E</b> рывок · <b>R</b> ульта
+  </div>
+  <div id="toast"></div>
+  <div id="death"><h1>ТЫ ПАЛ</h1><div>Нажми R — возродиться</div></div>
+</div>
+
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H;
+function resize(){W=cv.width=innerWidth;H=cv.height=innerHeight}
+addEventListener('resize',resize);resize();
+
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const D=(a,b,c,d)=>Math.hypot(a-c,b-d);
+const L=(a,b,t)=>a+(b-a)*t;
+function toast(t){const e=document.getElementById('toast');e.textContent=t;e.classList.add('on');
+  clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),2200)}
+
+/* ---------- SVG СПРАЙТЫ ---------- */
+function svg(s){return new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.onerror=()=>r(null);
+  i.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(s)})}
+const P=`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<path d="M18 26 L46 26 L50 56 L14 56 Z" fill="#1b2a3a" stroke="#3a6ea0" stroke-width="1.5"/>
+<rect x="17" y="40" width="30" height="5" fill="#7a2e3a"/>
+<circle cx="32" cy="18" r="10" fill="#e8c9a8" stroke="#2a1a10" stroke-width="1.5"/>
+<path d="M22 16 Q32 4 42 16 Q44 28 40 34 Q32 26 24 34 Q20 28 22 16 Z" fill="#12161c"/>
+<circle cx="28" cy="18" r="1.6" fill="#111"/><circle cx="36" cy="18" r="1.6" fill="#111"/>
+<line x1="46" y1="46" x2="62" y2="30" stroke="#dfe9f5" stroke-width="3" stroke-linecap="round"/>
+<line x1="44" y1="48" x2="47" y2="45" stroke="#7a5a2a" stroke-width="4"/>
+<rect x="24" y="54" width="6" height="8" fill="#0d1620"/>
+<rect x="34" y="54" width="6" height="8" fill="#0d1620"/></svg>`;
+const Dm=`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<path d="M16 28 Q32 8 48 28 L52 56 L12 56 Z" fill="#6a1a2e" stroke="#ff6a8a" stroke-width="1.5"/>
+<circle cx="32" cy="20" r="9" fill="#2a0a14"/>
+<circle cx="28" cy="19" r="2.2" fill="#ffea6e"/><circle cx="36" cy="19" r="2.2" fill="#ffea6e"/>
+<path d="M26 12 L22 6 M38 12 L42 6" stroke="#ff6a8a" stroke-width="2"/>
+<path d="M14 44 L6 50 M50 44 L58 50" stroke="#ffb0c0" stroke-width="2"/></svg>`;
+const Rn=`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<path d="M20 26 Q32 12 44 26 L48 54 L16 54 Z" fill="#c0437a" stroke="#ff9ad0" stroke-width="1.5"/>
+<circle cx="32" cy="20" r="8" fill="#3a0a2a"/>
+<circle cx="29" cy="19" r="2" fill="#ffea6e"/><circle cx="35" cy="19" r="2" fill="#ffea6e"/>
+<path d="M24 12 L18 4 M40 12 L46 4" stroke="#ff9ad0" stroke-width="2"/></svg>`;
+const Br=`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<path d="M10 26 Q32 2 54 26 L58 58 L6 58 Z" fill="#4a1420" stroke="#c04a5a" stroke-width="2"/>
+<circle cx="32" cy="18" r="11" fill="#1a0608"/>
+<circle cx="27" cy="17" r="2.4" fill="#ff5a5a"/><circle cx="37" cy="17" r="2.4" fill="#ff5a5a"/>
+<circle cx="10" cy="44" r="6" fill="#2a0a10"/><circle cx="54" cy="44" r="6" fill="#2a0a10"/></svg>`;
+const Bs=`<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<path d="M24 60 Q64 12 104 60 L112 120 L16 120 Z" fill="#2a0a2e" stroke="#b07dff" stroke-width="2.5"/>
+<circle cx="64" cy="42" r="20" fill="#1a0a20" stroke="#b07dff" stroke-width="2"/>
+<path d="M44 30 Q64 -4 84 30" fill="none" stroke="#e0b0ff" stroke-width="3"/>
+<circle cx="56" cy="42" r="3.5" fill="#ff5aff"/><circle cx="72" cy="42" r="3.5" fill="#ff5aff"/>
+<g stroke="#e0b0ff" stroke-width="3" stroke-linecap="round">
+<line x1="20" y1="70" x2="4" y2="60"/><line x1="108" y1="70" x2="124" y2="60"/>
+<line x1="30" y1="100" x2="14" y2="112"/><line x1="98" y1="100" x2="114" y2="112"/></g></svg>`;
+const SPR={};
+(async()=>{
+  SPR.player=await svg(P);SPR.demon=await svg(Dm);SPR.runner=await svg(Rn);
+  SPR.brute=await svg(Br);SPR.boss=await svg(Bs);
+})();
+
+/* ---------- МИР ---------- */
+const WORLD={w:2400,h:1800};
+let walls=[],pillars=[],blades=[];
+function build(){
+  walls=[{x:0,y:0,w:WORLD.w,h:40,f:1},{x:0,y:WORLD.h-40,w:WORLD.w,h:40,f:1},
+         {x:0,y:0,w:40,h:WORLD.h,f:1},{x:WORLD.w-40,y:0,w:40,h:WORLD.h,f:1}];
+  const rooms=[
+    {x:40,y:420,w:620,h:36},{x:900,y:420,w:700,h:36},{x:1820,y:420,w:540,h:36},
+    {x:40,y:900,w:900,h:36},{x:1200,y:900,w:500,h:36},{x:1900,y:900,w:460,h:36},
+    {x:40,y:1360,w:500,h:36},{x:760,y:1360,w:800,h:36},{x:1760,y:1360,w:600,h:36},
+    {x:660,y:40,w:36,h:400},{x:1200,y:40,w:36,h:380},{x:1760,y:40,w:36,h:400},
+    {x:340,y:456,w:36,h:444},{x:1520,y:456,w:36,h:444},{x:2140,y:456,w:36,h:444},
+    {x:940,y:936,w:36,h:424},{x:1700,y:936,w:36,h:424},
+    {x:540,y:1396,w:36,h:364},{x:1560,y:1396,w:36,h:364}
+  ];
+  rooms.forEach(r=>walls.push({...r,f:0,bx:r.x,by:r.y,ph:Math.random()*6.28}));
+  for(let i=0;i<7;i++)for(let j=0;j<5;j++)if(Math.random()<0.55)
+    pillars.push({x:220+i*330,y:200+j*340,r:22});
+}
+build();
+
+function updWalls(t){
+  for(const w of walls){ if(w.f)continue; const o=Math.sin(t*0.35+w.ph)*55;
+    if(w.w<w.h)w.y=w.by+o; else w.x=w.bx+o; }
+}
+function cr(cx,cy,r,w){const nx=clamp(cx,w.x,w.x+w.w),ny=clamp(cy,w.y,w.y+w.h);return D(cx,cy,nx,ny)<r}
+function resolve(e){
+  e.x=clamp(e.x,e.r,WORLD.w-e.r); e.y=clamp(e.y,e.r,WORLD.h-e.r);
+  for(const w of walls) if(cr(e.x,e.y,e.r,w)){
+    const nx=clamp(e.x,w.x,w.x+w.w),ny=clamp(e.y,w.y,w.y+w.h);
+    let dx=e.x-nx,dy=e.y-ny,d=Math.hypot(dx,dy)||.001;
+    if(d<.01){dx=0;dy=-1;d=.001}
+    const p=e.r-d; e.x+=dx/d*p; e.y+=dy/d*p;
+  }
+  for(const p of pillars){const d=D(e.x,e.y,p.x,p.y);
+    if(d<p.r+e.r&&d>.001){const nx=(e.x-p.x)/d,ny=(e.y-p.y)/d;
+      const pu=p.r+e.r-d;e.x+=nx*pu;e.y+=ny*pu}}
+}
+
+/* ---------- ИГРОК ---------- */
+const P0={x:WORLD.w/2,y:WORLD.h-260,vx:0,vy:0,r:18,sp:260,sm:1.55,
+  hp:100,mhp:100,ms:100,mms:100,ul:0,face:-1.57,atk:0,acd:0,dg:0,dcd:0,
+  dash:0,dcd2:0,blk:0,inv:0,hf:0,wp:0,dead:0};
+let player={...P0};
+
+/* ---------- ВРАГИ ---------- */
+const enemies=[];
+function spawnE(x,y,t='grunt'){
+  const e={x,y,vx:0,vy:0,r:18,hp:50,mhp:50,sp:90,st:'pat',
+    pa:Math.random()*6.28,acd:0,hf:0,t,al:0,wp:Math.random()*6.28,face:0,slow:0};
+  if(t==='runner'){e.hp=e.mhp=35;e.r=15;e.sp=200}
+  if(t==='brute'){e.hp=e.mhp=120;e.r=25;e.sp=80}
+  if(t==='boss'){e.hp=e.mhp=500;e.r=34;e.sp=110;e.ph=1;e.scd=4}
+  enemies.push(e); return e;
+}
+for(let i=0;i<16;i++){
+  const x=200+Math.random()*(WORLD.w-400),y=200+Math.random()*(WORLD.h-400);
+  if(D(x,y,player.x,player.y)<300)continue;
+  spawnE(x,y,Math.random()<.25?'runner':Math.random()<.15?'brute':'grunt');
+}
+spawnE(WORLD.w/2,WORLD.h/2,'boss');
+
+const cam={x:player.x,y:player.y,sh:0};
+let wanted=0,wdec=0,gameWon=0,paused=0;
+
+/* ---------- ВВОД ---------- */
+const keys={},mouse={x:innerWidth/2,y:innerHeight/2,down:0,right:0};
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase(); keys[k]=1;
+  if(k==='escape')paused=!paused;
+  if(k==='r'&&player.dead)respawn();
+  if([' ','q','e','r'].includes(k))e.preventDefault();
+});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=0);
+cv.addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY});
+cv.addEventListener('mousedown',e=>{
+  if(e.button===0)mouse.down=1;
+  if(e.button===2){mouse.right=1;e.preventDefault()}
+});
+cv.addEventListener('mouseup',e=>{
+  if(e.button===0)mouse.down=0;
+  if(e.button===2)mouse.right=0;
+});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+
+/* ---------- ЛОГИКА ИГРОКА ---------- */
+function updP(dt){
+  player.acd=Math.max(0,player.acd-dt);
+  player.dcd=Math.max(0,player.dcd-dt);
+  player.dcd2=Math.max(0,player.dcd2-dt);
+  player.atk=Math.max(0,player.atk-dt);
+  player.dg=Math.max(0,player.dg-dt);
+  player.dash=Math.max(0,player.dash-dt);
+  player.inv=Math.max(0,player.inv-dt);
+  player.hf=Math.max(0,player.hf-dt);
+  if(player.dead)return;
+
+  const wx=cam.x-W/2+mouse.x, wy=cam.y-H/2+mouse.y;
+  player.face=Math.atan2(wy-player.y,wx-player.x);
+
+  let ix=(keys['d']?1:0)-(keys['a']?1:0);
+  let iy=(keys['s']?1:0)-(keys['w']?1:0);
+  const len=Math.hypot(ix,iy); if(len>0){ix/=len;iy/=len}
+
+  player.blk=mouse.right;
+  let sp=player.sp;
+  if(keys['shift'])sp*=player.sm;
+  if(player.blk)sp*=.45;
+  if(player.atk>0)sp*=.55;
+  if(player.dg>0)sp*=2;
+
+  player.vx=L(player.vx,ix*sp,Math.min(1,dt*(len>0?14:10)));
+  player.vy=L(player.vy,iy*sp,Math.min(1,dt*(len>0?14:10)));
+  player.wp+=dt*(2+Math.hypot(player.vx,player.vy)*.03);
+
+  if(keys['e']&&player.dcd2<=0&&player.ms>=15){
+    player.dcd2=.9; player.dash=.22; player.ms-=15;
+    player.vx=Math.cos(player.face)*900;
+    player.vy=Math.sin(player.face)*900;
+    cam.sh=7;
+    for(const e of enemies)if(D(e.x,e.y,player.x,player.y)<110)dmgE(e,35);
+  }
+  if(keys['q']&&player.ms>0){player.ms-=25*dt;player.inv=.15}
+  else player.ms=Math.min(player.mms,player.ms+16*dt);
+  if(keys['r']&&player.ul>=100){
+    player.ul=0;cam.sh=14;toast('🌫️ ДЫХАНИЕ ТУМАНА: МИР ГРЁЗ');
+    for(const e of enemies){e.slow=2.6;
+      if(D(e.x,e.y,player.x,player.y)<280)dmgE(e,30)}
+  } else player.ul=Math.min(100,player.ul+8*dt);
+  if(mouse.down&&player.acd<=0){
+    player.acd=.34;player.atk=.22;cam.sh=Math.max(cam.sh,3);
+    for(const e of enemies){
+      const d=D(e.x,e.y,player.x,player.y);
+      if(d<90){
+        const a=Math.atan2(e.y-player.y,e.x-player.x);
+        let df=Math.abs(a-player.face); if(df>Math.PI)df=2*Math.PI-df;
+        if(df<1.05)dmgE(e,22);
+      }
+    }
+  }
+  if(keys[' ']&&player.dcd<=0&&len>0){
+    player.dcd=.8;player.dg=.2;
+    player.vx=ix*sp*2.2;player.vy=iy*sp*2.2;
+  }
+
+  player.x+=player.vx*dt; player.y+=player.vy*dt;
+  resolve(player);
+  if(player.atk>0)wanted=Math.min(5,wanted+.6*dt);
+  if(player.dash>0)wanted=Math.min(5,wanted+.8*dt);
+}
+
+function dmgP(a){
+  if(player.dead||player.dg>0)return;
+  if(player.blk)a*=.25;
+  player.hp-=a; player.hf=.2; cam.sh=Math.max(cam.sh,6);
+  wanted=Math.min(5,wanted+.2);
+  if(player.hp<=0){player.hp=0;player.dead=1;
+    document.getElementById('death').classList.add('on')}
+}
+function respawn(){
+  player={...P0}; player.x=WORLD.w/2; player.y=WORLD.h-260;
+  wanted=0; document.getElementById('death').classList.remove('on');
+  toast('Возрождение');
+}
+
+/* ---------- ВРАГИ ---------- */
+function dmgE(e,a){
+  e.hp-=a;e.hf=.15;e.st='ch';e.al=6;
+  if(e.hp<=0&&e.t==='boss'){
+    gameWon=1;toast('🏆 ПЕРВАЯ ВЫСШАЯ ЛУНА ПОВЕРЖЕНА!');
+    document.getElementById('mt').textContent='Победа!';
+    document.getElementById('md').textContent='Крепость умолкла.';
+  }
+}
+function updE(dt){
+  for(let i=enemies.length-1;i>=0;i--){
+    const e=enemies[i];
+    if(e.hp<=0){enemies.splice(i,1);continue}
+    e.hf=Math.max(0,e.hf-dt); e.acd=Math.max(0,e.acd-dt);
+    if(e.slow)e.slow=Math.max(0,e.slow-dt);
+    const spM=e.slow?.35:1;
+    const dP=D(e.x,e.y,player.x,player.y);
+    const vis=e.t==='boss'?700:e.t==='brute'?340:300;
+    const see=!player.dead&&player.inv<=0&&dP<vis;
+    if(see){e.st='ch';e.al=6}
+    else if(e.al>0)e.al-=dt;
+    else if(e.st==='ch')e.st='pat';
+
+    if(e.t==='boss'){
+      if(e.ph===1&&e.hp<e.mhp*.5){e.ph=2;e.sp*=1.25;e.scd=2;toast('⚠️ ФАЗА «МИР ГРЁЗ»')}
+      e.scd-=dt;
+      if(e.ph===2&&e.scd<=0&&!player.dead){
+        e.scd=5;cam.sh=10;toast('🌀 Вращающиеся лезвия!');
+        for(let k=0;k<6;k++){const a=k/6*6.28;
+          blades.push({x:e.x+Math.cos(a)*60,y:e.y+Math.sin(a)*60,
+            vx:Math.cos(a)*260,vy:Math.sin(a)*260,r:14,life:4})}
+      }
+    }
+
+    if(e.st==='pat'){
+      e.pa+=(Math.random()-.5)*dt*2;
+      e.vx=Math.cos(e.pa)*e.sp*.45*spM;
+      e.vy=Math.sin(e.pa)*e.sp*.45*spM;
+      e.face=e.pa;
+    } else {
+      const a=Math.atan2(player.y-e.y,player.x-e.x);
+      e.face=a; e.vx=Math.cos(a)*e.sp*spM; e.vy=Math.sin(a)*e.sp*spM;
+      if(dP<e.r+player.r+16&&e.acd<=0&&!player.dead){
+        e.acd=e.t==='boss'?.9:1.1;
+        dmgP(e.t==='boss'?16:e.t==='brute'?14:9);
+      }
+    }
+    e.wp+=dt*(2+Math.hypot(e.vx,e.vy)*.02);
+    e.x+=e.vx*dt; e.y+=e.vy*dt; resolve(e);
+  }
+  if(!gameWon&&enemies.length<8&&Math.random()<.008){
+    const a=Math.random()*6.28, r=500+Math.random()*400;
+    const x=clamp(player.x+Math.cos(a)*r,100,WORLD.w-100);
+    const y=clamp(player.y+Math.sin(a)*r,100,WORLD.h-100);
+    if(D(x,y,player.x,player.y)>380)spawnE(x,y,Math.random()<.25?'runner':'grunt');
+  }
+}
+
+/* ---------- ЛЕЗВИЯ ---------- */
+function updBl(dt){
+  for(let i=blades.length-1;i>=0;i--){
+    const b=blades[i]; b.x+=b.vx*dt; b.y+=b.vy*dt; b.life-=dt;
+    if(b.life<=0||b.x<0||b.x>WORLD.w||b.y<0||b.y>WORLD.h){blades.splice(i,1);continue}
+    if(D(b.x,b.y,player.x,player.y)<b.r+player.r&&player.dg<=0){
+      dmgP(12);blades.splice(i,1)}
+  }
+}
+
+/* ---------- КАМЕРА ---------- */
+function updC(dt){
+  cam.x=L(cam.x,player.x+(mouse.x-W/2)*.12,Math.min(1,dt*6));
+  cam.y=L(cam.y,player.y+(mouse.y-H/2)*.12,Math.min(1,dt*6));
+  cam.x=clamp(cam.x,W/2,WORLD.w-W/2);
+  cam.y=clamp(cam.y,H/2,WORLD.h-H/2);
+  cam.sh=Math.max(0,cam.sh-dt*30);
+}
+
+/* ============================================================
+   РЕНДЕР
+   ============================================================ */
+function draw(){
+  const cl=cam.x-W/2, ct=cam.y-H/2;
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0a0710');g.addColorStop(.5,'#0d0a16');g.addColorStop(1,'#150a18');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+
+  ctx.strokeStyle='rgba(80,60,110,.18)';ctx.lineWidth=1;
+  const cell=120, sx=Math.floor(cl/cell)*cell, sy=Math.floor(ct/cell)*cell;
+  for(let x=sx;x<cl+W+cell;x+=cell){ctx.beginPath();ctx.moveTo(x-cl,0);ctx.lineTo(x-cl,H);ctx.stroke()}
+  for(let y=sy;y<ct+H+cell;y+=cell){ctx.beginPath();ctx.moveTo(0,y-ct);ctx.lineTo(W,y-ct);ctx.stroke()}
+
+  // луна
+  const mx=WORLD.w/2-cl, my=120-ct;
+  const mg=ctx.createRadialGradient(mx,my,10,mx,my,280);
+  mg.addColorStop(0,'rgba(220,200,255,.9)');mg.addColorStop(.35,'rgba(160,120,220,.45)');
+  mg.addColorStop(1,'rgba(80,50,140,0)');
+  ctx.fillStyle=mg;ctx.beginPath();ctx.arc(mx,my,280,0,6.28);ctx.fill();
+  ctx.fillStyle='rgba(240,230,255,.95)';ctx.beginPath();ctx.arc(mx,my,130,0,6.28);ctx.fill();
+
+  // стены
+  for(const w of walls){
+    if(w.x+w.w<cl-40||w.x>cl+W+40||w.y+w.h<ct-40||w.y>ct+H+40)continue;
+    const x=w.x-cl, y=w.y-ct;
+    ctx.fillStyle='rgba(0,0,0,.55)';ctx.fillRect(x+5,y+5,w.w,w.h);
+    ctx.fillStyle='#2a2038';ctx.fillRect(x,y,w.w,w.h);
+    ctx.fillStyle='#3a3248';ctx.fillRect(x,y,w.w,6);
+  }
+
+  // колонны
+  for(const p of pillars){
+    if(p.x<cl-40||p.x>cl+W+40||p.y<ct-40||p.y>ct+H+40)continue;
+    const x=p.x-cl, y=p.y-ct;
+    ctx.fillStyle='rgba(0,0,0,.5)';ctx.beginPath();ctx.arc(x+4,y+4,p.r,0,6.28);ctx.fill();
+    ctx.fillStyle='#3a2a4a';ctx.beginPath();ctx.arc(x,y,p.r,0,6.28);ctx.fill();
+    ctx.fillStyle='#5a4a6a';ctx.beginPath();ctx.arc(x-4,y-4,p.r*.5,0,6.28);ctx.fill();
+  }
+
+  // туман
+  ctx.save();ctx.globalCompositeOperation='screen';
+  for(let i=0;i<6;i++){
+    const fx=((i*400+performance.now()*0.02)%(W+400))-200;
+    const fy=H*.55+Math.sin(performance.now()*.001+i)*60+i*40;
+    const fg=ctx.createRadialGradient(fx,fy,20,fx,fy,280);
+    fg.addColorStop(0,'rgba(120,160,220,.08)');fg.addColorStop(1,'rgba(120,160,220,0)');
+    ctx.fillStyle=fg;ctx.beginPath();ctx.arc(fx,fy,280,0,6.28);ctx.fill();
+  }
+  ctx.restore();
+
+  // враги
+  for(const e of enemies){
+    if(e.x<cl-60||e.x>cl+W+60||e.y<ct-60||e.y>ct+H+60)continue;
+    const x=e.x-cl, y=e.y-ct;
+    const spr=SPR[e.t==='runner'?'runner':e.t==='brute'?'brute':e.t==='boss'?'boss':'demon'];
+    const sz=e.t==='boss'?128:e.r*2.6;
+    const ag=ctx.createRadialGradient(x,y,4,x,y,sz*.9);
+    const col=e.t==='boss'?'rgba(180,80,255,.4)':e.t==='runner'?'rgba(255,120,200,.35)':'rgba(255,80,110,.3)';
+    ag.addColorStop(0,col);ag.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=ag;ctx.beginPath();ctx.arc(x,y,sz*.9,0,6.28);ctx.fill();
+    ctx.save();ctx.translate(x,y);
+    if(e.hf>0){ctx.globalAlpha=.6}
+    if(spr)ctx.drawImage(spr,-sz/2,-sz/2,sz,sz);
+    ctx.restore();
+    const bw=e.r*2.4;
+    ctx.fillStyle='rgba(0,0,0,.5)';ctx.fillRect(x-bw/2,y-e.r-12,bw,4);
+    ctx.fillStyle=e.t==='boss'?'#b07dff':'#ff5a7a';
+    ctx.fillRect(x-bw/2,y-e.r-12,bw*(e.hp/e.mhp),4);
+    if(e.st==='ch'){ctx.fillStyle='#ff5252';ctx.font='bold 14px sans-serif';
+      ctx.textAlign='center';ctx.fillText('!',x,y-e.r-18)}
+  }
+
+  // лезвия
+  for(const b of blades){
+    const x=b.x-cl, y=b.y-ct;
+    ctx.fillStyle='#e0b0ff';ctx.beginPath();ctx.arc(x,y,b.r,0,6.28);ctx.fill();
+    ctx.strokeStyle='#fff';ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(x-b.r,y);ctx.lineTo(x+b.r,y);ctx.stroke();
+  }
+
+  // игрок
+  {
+    const x=player.x-cl, y=player.y-ct;
+    if(player.inv>0){
+      const tg=ctx.createRadialGradient(x,y,10,x,y,90);
+      tg.addColorStop(0,'rgba(180,220,255,.4)');tg.addColorStop(1,'rgba(180,220,255,0)');
+      ctx.fillStyle=tg;ctx.beginPath();ctx.arc(x,y,90,0,6.28);ctx.fill();
+    }
+    const ag=ctx.createRadialGradient(x,y,4,x,y,42);
+    ag.addColorStop(0,'rgba(150,210,255,.5)');ag.addColorStop(1,'rgba(150,210,255,0)');
+    ctx.fillStyle=ag;ctx.beginPath();ctx.arc(x,y,42,0,6.28);ctx.fill();
+    if(player.inv>0)ctx.globalAlpha=.35;
+    ctx.save();ctx.translate(x,y);
+    if(player.hf>0)ctx.filter='brightness(2)';
+    ctx.rotate(player.face+Math.PI/2);
+    if(SPR.player)ctx.drawImage(SPR.player,-24,-24,48,48);
+    ctx.restore();
+    ctx.globalAlpha=1;
+  }
+
+  // виньетка
+  const vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.35,W/2,H/2,Math.max(W,H)*.75);
+  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,0,.55)');
+  ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+
+  if(player.hf>0){ctx.fillStyle=`rgba(255,40,40,${player.hf*1.5})`;ctx.fillRect(0,0,W,H)}
+}
+
+/* ---------- HUD ---------- */
+function hud(){
+  document.querySelector('#hpB>i').style.width=(player.hp/player.mhp*100)+'%';
+  document.querySelector('#msB>i').style.width=(player.ms/player.mms*100)+'%';
+  document.querySelector('#ulB>i').style.width=player.ul+'%';
+  document.getElementById('stars').textContent='★'.repeat(Math.round(wanted))+'☆'.repeat(5-Math.round(wanted));
+}
+
+/* ---------- ЦИКЛ ---------- */
+let last=performance.now();
+function loop(now){
+  requestAnimationFrame(loop);
+  let dt=(now-last)/1000; last=now;
+  if(dt>.05)dt=.05;
+  if(!paused){
+    updWalls(now/1000);
+    updP(dt); updE(dt); updBl(dt); updC(dt);
+    if(wanted>0){wdec+=dt;if(wdec>5){wanted=Math.max(0,wanted-.5);wdec=0}}else wdec=0;
+  }
+  draw();
+  hud();
+}
+requestAnimationFrame(loop);
+toast('🌫️ Добро пожаловать в Бесконечную крепость');
+</script>
+</body>
+</html>
